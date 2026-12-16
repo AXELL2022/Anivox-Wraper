@@ -1,0 +1,53 @@
+name: macOS (AppKit)
+
+on:
+  push:
+    branches: ['main']
+    paths:
+      - 'macos-appkit/**'
+      - 'src-tauri/anivox-core/**'
+      - 'src-tauri/scripts/inject-macos.js'
+      - 'src-tauri/icons/icon.icns'
+      - '.github/workflows/macos-appkit.yml'
+  pull_request:
+    paths:
+      - 'macos-appkit/**'
+      - '.github/workflows/macos-appkit.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-appkit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: AppKit (universal)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: macos-appkit/native
+      - name: Test the native core
+        run: cargo test --locked --manifest-path macos-appkit/native/Cargo.toml
+      - name: Build app and DMG
+        run: ARCHS="arm64 x86_64" bash macos-appkit/build.sh
+      # Catches launch crashes (missing resources, linking); the site itself is not checked.
+      - name: Launch smoke test
+        run: |
+          macos-appkit/build/Anivox.app/Contents/MacOS/Anivox &
+          pid=$!
+          sleep 10
+          kill -0 "$pid"
+          kill "$pid"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: anivox-macos-appkit
+          path: macos-appkit/build/*.dmg
+          if-no-files-found: error
