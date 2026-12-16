@@ -6,6 +6,7 @@
 //! are buffered in memory and flushed after a short idle period, before hiding
 //! to the tray and on exit.
 
+pub use anivox_core::session_page::restore_guard_script;
 use anivox_core::session_page::{trusted_page, HOME_URL};
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
@@ -92,24 +93,6 @@ pub fn save_atomic(path: &Path, data: &SessionData) -> Result<(), String> {
         let _ = directory.sync_all();
     }
     Ok(())
-}
-
-/// A restored page is opened for context, not as permission to start playback:
-/// `restore-paused.js` blocks media until a trusted click or key press. The
-/// token keeps the page unlocked across reloads within the same launch.
-pub fn restore_guard_script(startup: &Url) -> Option<String> {
-    if startup.as_str() == HOME_URL {
-        return None;
-    }
-    let token = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    Some(format!(
-        "if ({origins}.includes(location.origin) && sessionStorage.getItem('anivox-restore-unlocked') !== '{token}') {{ window.__anivoxRestoreToken = '{token}'; {script} }}",
-        origins = anivox_core::site_hosts::js_origins(),
-        script = include_str!("../../src-tauri/scripts/restore-paused.js"),
-    ))
 }
 
 pub struct Session {

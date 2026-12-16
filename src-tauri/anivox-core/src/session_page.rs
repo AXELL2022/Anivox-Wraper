@@ -1,4 +1,5 @@
-//! Which Anivox pages may be remembered and restored at startup.
+//! Which Anivox pages may be remembered and restored at startup, and the script
+//! that keeps a restored page from playing by itself.
 
 /// Primary site home page: the startup page when nothing else is restored.
 pub const HOME_URL: &str = "https://anivox.fun/";
@@ -81,6 +82,24 @@ pub fn trusted_page(value: &str) -> Option<url::Url> {
     Some(url)
 }
 
+/// A restored page is opened for context, not as permission to start playback:
+/// `restore-paused.js` blocks media until a trusted click or key press. The
+/// token keeps the page unlocked across reloads within the same launch.
+pub fn restore_guard_script(startup: &url::Url) -> Option<String> {
+    if startup.as_str() == HOME_URL {
+        return None;
+    }
+    let token = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    Some(format!(
+        "if ({origins}.includes(location.origin) && sessionStorage.getItem('anivox-restore-unlocked') !== '{token}') {{ window.__anivoxRestoreToken = '{token}'; {script} }}",
+        origins = crate::site_hosts::js_origins(),
+        script = include_str!("../../scripts/restore-paused.js"),
+    ))
+}
+
 fn decode_ascii_path(value: &str) -> Option<String> {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -106,6 +125,15 @@ fn decode_ascii_path(value: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_restored_page_gets_the_playback_guard() {
+        assert!(restore_guard_script(&trusted_page(HOME_URL).unwrap()).is_none());
+        let page = trusted_page("https://anivox.fun/anime/42").unwrap();
+        let script = restore_guard_script(&page).unwrap();
+        assert!(script.contains("__anivoxRestoreToken"));
+        assert!(script.contains("HTMLMediaElement.prototype.play"));
+    }
 
     #[test]
     fn only_plain_primary_site_pages_are_trusted() {

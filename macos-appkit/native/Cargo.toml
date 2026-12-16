@@ -1,7 +1,7 @@
 [package]
 name = "anivox-appkit-ffi"
 version = "0.5.3"
-description = "Anivox core for the AppKit shell: C ABI over anivox-core (Discord presence, site origins)"
+description = "Anivox core for the AppKit shell: C ABI over anivox-core (site commands, Discord, session page)"
 edition = "2021"
 publish = false
 
@@ -12,9 +12,9 @@ publish = false
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-anivox-core = { path = "../../src-tauri/anivox-core", default-features = false }
-discord-rich-presence = "1.1.0"
-serde = { version = "1", features = ["derive"] }
+anivox-core = { path = "../../src-tauri/anivox-core", features = ["net"] }
+# TLS backend for the core HTTP clients (the core picks the ring provider).
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 serde_json = "1"
 url = "2"
 

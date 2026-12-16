@@ -50,7 +50,7 @@ test('site script leaves navigation to the native toolbar', () => {
 
 test('AppKit bridge exposes only Discord and popups get no bridge', () => {
   const bridge = read('macos-appkit/Sources/SiteBridge.swift');
-  assert.match(bridge, /guard command == "set_discord_rpc"/);
+  assert.match(read('macos-appkit/native/src/lib.rs'), /const COMMANDS: \[&str; 1\] = \["set_discord_rpc"\];/);
   assert.match(bridge, /message\.frameInfo\.isMainFrame/);
   assert.match(bridge, /isTrusted\(message\.frameInfo\.securityOrigin\)/);
   assert.match(read('macos-appkit/Sources/BrowserWindow.swift'),

@@ -8,19 +8,23 @@ final class BrowserWindow: NSObject {
     private static let home = URL(string: "https://anivox.fun/")!
 
     let webView: WKWebView
+    private let startup: URL
     private let window: NSWindow
     /// Open popups with their title observers; both go away with the window.
     private var popups: [NSWindow: AnyCancellable] = [:]
     private var observers: Set<AnyCancellable> = []
 
     override init() {
+        let startup = LastPage.url ?? Self.home
+        self.startup = startup
+
         let configuration = WKWebViewConfiguration()
         configuration.preferences.isElementFullscreenEnabled = true
         configuration.mediaTypesRequiringUserActionForPlayback = []
         let content = configuration.userContentController
         let bridge = SiteBridge()
         content.addScriptMessageHandler(bridge, contentWorld: .page, name: "anivox")
-        for script in SiteBridge.userScripts() { content.addUserScript(script) }
+        for script in SiteBridge.userScripts(startup: startup) { content.addUserScript(script) }
 
         let webView = WKWebView(
             frame: NSRect(x: 0, y: 0, width: 1280, height: 800), configuration: configuration)
@@ -58,6 +62,10 @@ final class BrowserWindow: NSObject {
                 self?.window.title = title.flatMap { $0.isEmpty ? nil : $0 } ?? "Anivox"
             }
             .store(in: &observers)
+        webView.publisher(for: \.url)
+            .compactMap { $0 }
+            .sink { LastPage.remember($0) }
+            .store(in: &observers)
         // Single-page navigation sends no window events that would refresh the buttons.
         webView.publisher(for: \.canGoBack)
             .merge(with: webView.publisher(for: \.canGoForward))
@@ -71,7 +79,7 @@ final class BrowserWindow: NSObject {
         window.setFrameAutosaveName("main")
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(webView)
-        goHome(nil)
+        webView.load(URLRequest(url: startup))
     }
 
     @objc func goHome(_ sender: Any?) {

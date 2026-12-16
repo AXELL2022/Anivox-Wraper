@@ -25,6 +25,7 @@ for arch in $archs; do
         -target "$arch-apple-macos$MACOSX_DEPLOYMENT_TARGET" \
         -import-objc-header native/anivox.h \
         Sources/*.swift -L "native/target/$rust_target/release" -lanivox_appkit_ffi -liconv \
+        -framework CoreFoundation -framework Security -framework SystemConfiguration \
         -o "build/Anivox-$arch"
     binaries+=("build/Anivox-$arch")
 done
