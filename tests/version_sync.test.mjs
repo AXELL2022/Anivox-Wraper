@@ -24,6 +24,9 @@ const versions = {
   'windows-winui/Anivox.WinUI.csproj': first('windows-winui/Anivox.WinUI.csproj', /<Version>([^<]+)<\/Version>/),
   'windows-winui/native/Cargo.toml': first('windows-winui/native/Cargo.toml', /^version = "([^"]+)"$/m),
   'windows-winui/native/Cargo.lock': first('windows-winui/native/Cargo.lock', /name = "anivox-ffi"\r?\nversion = "([^"]+)"/),
+  // AppKit shell for macOS: build.sh copies this version into Info.plist.
+  'macos-appkit/native/Cargo.toml': first('macos-appkit/native/Cargo.toml', /^version = "([^"]+)"$/m),
+  'macos-appkit/native/Cargo.lock': first('macos-appkit/native/Cargo.lock', /name = "anivox-appkit-ffi"\r?\nversion = "([^"]+)"/),
 };
 
 test('application version is identical in every release file', () => {

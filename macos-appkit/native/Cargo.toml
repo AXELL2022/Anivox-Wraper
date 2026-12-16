@@ -1,0 +1,23 @@
+[package]
+name = "anivox-appkit-ffi"
+version = "0.5.3"
+description = "Anivox core for the AppKit shell: C ABI over anivox-core (Discord presence, site origins)"
+edition = "2021"
+publish = false
+
+# Standalone like linux-gtk and windows-winui/native: not part of the Tauri workspace.
+[workspace]
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+anivox-core = { path = "../../src-tauri/anivox-core", default-features = false }
+discord-rich-presence = "1.1.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+
+[profile.release]
+lto = true
+codegen-units = 1

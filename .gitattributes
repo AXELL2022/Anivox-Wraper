@@ -2,3 +2,6 @@
 # (the release builds the GTK package in WSL from the runner's checkout).
 linux-gtk/arch/PKGBUILD text eol=lf
 linux-gtk/data/* text eol=lf
+# The macOS build script runs in bash and reads the version from Cargo.toml.
+macos-appkit/build.sh text eol=lf
+macos-appkit/native/Cargo.toml text eol=lf

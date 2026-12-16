@@ -58,6 +58,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo fmt --manifest-path windows-winui/native/Cargo.toml -- --check
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo fmt --manifest-path macos-appkit/native/Cargo.toml -- --check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo fmt --manifest-path linux-gtk/Cargo.toml -- --check
 
       - name: Test the shared core

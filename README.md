@@ -1,12 +1,13 @@
 # Anivox Desktop
 
-Настольная оболочка для [anivox.fun](https://anivox.fun/). Три сборки на общем Rust-ядре
+Настольная оболочка для [anivox.fun](https://anivox.fun/). Сборки на общем Rust-ядре
 (`src-tauri/anivox-core`) и общих скриптах сайта (`src-tauri/scripts`):
 
 | Система | Сборка | Каталог |
 | --- | --- | --- |
 | Windows | WinUI 3 (C#, .NET 10) + WebView2 | [`windows-winui/`](windows-winui/README.md) |
 | Linux | GTK4 + WebKitGTK 6.0 | [`linux-gtk/`](linux-gtk/README.md) |
+| macOS | AppKit (Swift) + WKWebView, экспериментальная | [`macos-appkit/`](macos-appkit/README.md) |
 | macOS | минимальная сборка на Tauri v2 | [`src-tauri/`](docs/MACOS-EXPERIMENTAL.md) |
 
 Сборки WinUI и GTK пока тестируются; следующее обновление выйдет на них. Прежняя Tauri-версия для
@@ -25,7 +26,7 @@ Windows и Linux больше не развивается: в репозитор
 - Запоминание позиции просмотра в MPV с предложением продолжить с того же места.
 - Проверка обновлений с показом изменений. Обновление скачивается и устанавливается из приложения: на Windows — установщиком, на Linux — через `pkexec pacman -U`. Файл принимается только с подписью ключа выпуска.
 
-Сборка для macOS умеет меньше: сайт, меню навигации, Discord и обновления (см. `docs/MACOS-EXPERIMENTAL.md`).
+Сборки для macOS умеют меньше: сайт, навигация и Discord; в Tauri-версии есть ещё обновления (см. `docs/MACOS-EXPERIMENTAL.md`).
 
 ## MPV и журналы
 
@@ -66,6 +67,7 @@ Windows и Linux больше не развивается: в репозитор
 - **GTK (Linux):** `gtk4`, `webkitgtk-6.0`, `pkgconf`.
   `cargo build --manifest-path linux-gtk/Cargo.toml`; пакет Arch — `makepkg -fi` в `linux-gtk/arch`.
   На Windows GTK-версию можно собрать и проверить в WSL.
+- **macOS (AppKit):** Xcode Command Line Tools, затем `bash macos-appkit/build.sh`.
 - **macOS (Tauri):** Bun и зависимости Tauri v2, `bun install --frozen-lockfile`, затем `bun run tauri build`.
 
 ## Проверки
@@ -74,9 +76,11 @@ Windows и Linux больше не развивается: в репозитор
 node --test tests/*.test.mjs
 cargo test --locked --manifest-path src-tauri/Cargo.toml -p anivox-core
 cargo test --locked --manifest-path windows-winui/native/Cargo.toml
+cargo test --locked --manifest-path macos-appkit/native/Cargo.toml
 cargo test --locked --manifest-path linux-gtk/Cargo.toml        # на Linux или в WSL
 cargo fmt --all --manifest-path src-tauri/Cargo.toml -- --check
 cargo fmt --manifest-path windows-winui/native/Cargo.toml -- --check
+cargo fmt --manifest-path macos-appkit/native/Cargo.toml -- --check
 cargo fmt --manifest-path linux-gtk/Cargo.toml -- --check
 ```
 
@@ -91,7 +95,7 @@ runner собираются установщик WinUI и пакет GTK (`makep
 `TAURI_SIGNING_PRIVATE_KEY` и `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`), создаётся `latest.json`, все подписи
 проверяются так же, как их проверит приложение, и публикуется GitHub-релиз. Пользователи старой Tauri-версии для
 Windows получают установщик WinUI своим автообновлением. macOS в выпуск пока не входит. `macos-minimal.yml`
-собирает macOS-версию на GitHub-hosted runner и загружает только артефакты.
+и `macos-appkit.yml` собирают macOS-версии на GitHub-hosted runner и загружают только артефакты.
 
 Описание выпуска берётся из секции `## [X.Y.Z]` в `CHANGELOG.md` (`scripts/generate-updater-manifest.mjs`);
 тот же текст попадает в `latest.json`, который читают проверки обновлений всех сборок.
@@ -102,6 +106,7 @@ Windows получают установщик WinUI своим автообно�
 - `src-tauri/scripts/` — скрипты, внедряемые в страницу сайта во всех сборках.
 - `windows-winui/` — сборка WinUI; `windows-winui/native/` — C ABI над ядром (`anivox_ffi.dll`).
 - `linux-gtk/` — сборка GTK.
+- `macos-appkit/` — сборка AppKit; `macos-appkit/native/` — C ABI над ядром.
 - `src-tauri/src/` — минимальное macOS-приложение на Tauri (`macos.rs`).
 - `tests/` — JavaScript-проверки скриптов сайта, macOS-сборки и синхронизации версий.
 
