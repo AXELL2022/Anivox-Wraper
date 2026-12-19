@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Builds build/Anivox.app and build/Anivox_<version>.dmg. Needs the Xcode command line tools and Rust.
+# Builds build/Anivox.app, build/Anivox_<version>.dmg and the update archive
+# build/Anivox_<version>_<arch>.app.tar.gz (`universal` for both architectures).
+# Needs the Xcode command line tools and Rust.
 # ARCHS="arm64 x86_64" makes a universal app (default: this Mac's architecture).
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -36,8 +38,8 @@ cp Info.plist "$app/Contents/Info.plist"
 for key in CFBundleShortVersionString CFBundleVersion; do
     /usr/libexec/PlistBuddy -c "Set :$key $version" "$app/Contents/Info.plist"
 done
-cp ../src-tauri/icons/icon.icns scripts/ipc-shim.js ../src-tauri/scripts/inject-macos.js \
-    "$app/Contents/Resources/"
+# The site scripts are compiled into the core (native/src/lib.rs).
+cp ../src-tauri/icons/icon.icns "$app/Contents/Resources/"
 
 # Ad-hoc signature: enough to run on Apple Silicon, not a Developer ID and not notarized.
 codesign --force --sign - "$app"
@@ -47,4 +49,9 @@ cp -R "$app" build/dmg/
 ln -s /Applications build/dmg/Applications
 hdiutil create -quiet -volname Anivox -srcfolder build/dmg -format UDZO "build/Anivox_$version.dmg"
 rm -rf build/dmg "${binaries[@]}"
-echo "Done: macos-appkit/$app, macos-appkit/build/Anivox_$version.dmg"
+
+# The in-app updater extracts Anivox.app from this archive (no AppleDouble files).
+if [ "$(echo $archs | wc -w)" -gt 1 ]; then flavor=universal; else flavor="$archs"; fi
+archive="build/Anivox_${version}_${flavor}.app.tar.gz"
+COPYFILE_DISABLE=1 tar -C build -czf "$archive" Anivox.app
+echo "Done: macos-appkit/$app, macos-appkit/build/Anivox_$version.dmg, macos-appkit/$archive"

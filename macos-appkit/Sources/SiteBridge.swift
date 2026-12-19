@@ -7,6 +7,12 @@ func isSiteURL(_ url: URL?) -> Bool {
     return anivox_is_site_url(url.absoluteString)
 }
 
+/// The origin WebKit reports for a frame, as a URL string (port 0 is the scheme's default).
+func originString(_ origin: WKSecurityOrigin) -> String {
+    let port = origin.port == 0 ? "" : ":\(origin.port)"
+    return "\(origin.`protocol`)://\(origin.host)\(port)"
+}
+
 /// The page open at the last exit. The core decides which pages may be remembered.
 enum LastPage {
     private static let key = "lastPage"
@@ -25,67 +31,38 @@ enum LastPage {
 }
 
 /// Native side of `scripts/ipc-shim.js`: answers the top document of the site, nobody else.
+/// Settings, history and the MPV path are not reachable from here.
 @MainActor
 final class SiteBridge: NSObject, WKScriptMessageHandlerWithReply {
     weak var webView: WKWebView?
-    /// Commands block (Discord socket, Shikimori request), so they run one by one off the main thread.
-    private let queue = DispatchQueue(label: "com.yasin.anivox.core", qos: .utility)
 
-    override init() {
-        super.init()
-        // The folder the other builds use on macOS (Tauri identifier).
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        if !anivox_init(support.appendingPathComponent("com.yasin.anivox").path) {
-            NSLog("Anivox core was not created; Discord status is unavailable")
+    /// The shim, the playback guard of a restored page and the shared site scripts, assembled by
+    /// the core; every part runs only in the top document of a site origin.
+    static func userScript(startup: URL) -> WKUserScript {
+        guard let source = Core.string(anivox_content_script(startup.absoluteString)) else {
+            fatalError("The core returned no site script")
         }
-    }
-
-    /// Site scripts in injection order: the shim, the playback guard of a restored page, the site UI.
-    static func userScripts(startup: URL) -> [WKUserScript] {
-        var sources = [bundled("ipc-shim")]
-        if let guardScript = anivox_restore_guard(startup.absoluteString) {
-            sources.append(String(cString: guardScript))
-            anivox_free(guardScript)
-        }
-        sources.append(bundled("inject-macos"))
-        return sources.map {
-            WKUserScript(source: $0, injectionTime: .atDocumentStart, forMainFrameOnly: true)
-        }
-    }
-
-    private static func bundled(_ name: String) -> String {
-        guard let url = Bundle.main.url(forResource: name, withExtension: "js"),
-            let source = try? String(contentsOf: url, encoding: .utf8)
-        else { fatalError("\(name).js is missing from the app bundle") }
-        return source
+        return WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true)
     }
 
     func userContentController(
         _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
     ) async -> (Any?, String?) {
         guard let webView, message.webView === webView, message.frameInfo.isMainFrame,
-            isTrusted(message.frameInfo.securityOrigin)
+            anivox_is_site_url(originString(message.frameInfo.securityOrigin)),
+            let page = webView.url, isSiteURL(page)
         else { return (nil, "Команда доступна только сайту Anivox") }
         guard let body = message.body as? [String: Any], let command = body["cmd"] as? String,
             let args = body["args"] as? String
         else { return (nil, "Неверный запрос") }
 
-        let error: String? = await withCheckedContinuation { continuation in
-            queue.async {
-                guard let text = anivox_invoke(command, args) else {
-                    continuation.resume(returning: nil)
-                    return
-                }
-                defer { anivox_free(text) }
-                continuation.resume(returning: String(cString: text))
-            }
+        anivox_set_page(Core.shared.handle, page.absoluteString)
+        let result = await Core.shared.background {
+            Core.shared.call { anivox_invoke($0, command, args, $1) }
         }
-        return (nil, error)
-    }
-
-    private func isTrusted(_ origin: WKSecurityOrigin) -> Bool {
-        // WebKit reports port 0 for the scheme's default port.
-        let port = origin.port == 0 ? "" : ":\(origin.port)"
-        return anivox_is_site_url("\(origin.`protocol`)://\(origin.host)\(port)")
+        switch result {
+        case .success(let json): return (json, nil)
+        case .failure(let error): return (nil, error.message)
+        }
     }
 }

@@ -2,16 +2,26 @@ import AppKit
 import Combine
 import WebKit
 
-/// The only application window: a native toolbar over the site in a WKWebView.
+/// The only application window: a native toolbar over the site in a WKWebView, with the
+/// recovery screen and the Shikimori overlay above it.
 @MainActor
 final class BrowserWindow: NSObject {
     private static let home = URL(string: "https://anivox.fun/")!
 
     let webView: WKWebView
+    let settings = SettingsPanel()
+    let connection = ConnectionPanel()
+    private(set) var updater: Updater!
     private let startup: URL
     private let window: NSWindow
-    /// Open popups with their title observers; both go away with the window.
-    private var popups: [NSWindow: AnyCancellable] = [:]
+    private let content: NSView
+    private let recovery: RecoveryView
+    private let adblock: Adblock
+    private let popups = Popups()
+    private var player: PlayerButton!
+    private var shikimori: ShikimoriOverlay!
+    private var shikimoriButton: NSButton?
+    private var settingsButton: NSButton?
     private var observers: Set<AnyCancellable> = []
 
     override init() {
@@ -21,25 +31,44 @@ final class BrowserWindow: NSObject {
         let configuration = WKWebViewConfiguration()
         configuration.preferences.isElementFullscreenEnabled = true
         configuration.mediaTypesRequiringUserActionForPlayback = []
-        let content = configuration.userContentController
+        let userContent = configuration.userContentController
         let bridge = SiteBridge()
-        content.addScriptMessageHandler(bridge, contentWorld: .page, name: "anivox")
-        for script in SiteBridge.userScripts(startup: startup) { content.addUserScript(script) }
+        userContent.addScriptMessageHandler(bridge, contentWorld: .page, name: "anivox")
+        userContent.addUserScript(SiteBridge.userScript(startup: startup))
+        let blockAds = (try? PlayerSettings.load().get())?.blockAds ?? true
+        adblock = Adblock(content: userContent, enabled: blockAds)
 
         let webView = WKWebView(
             frame: NSRect(x: 0, y: 0, width: 1280, height: 800), configuration: configuration)
         webView.allowsBackForwardNavigationGestures = true
         webView.allowsMagnification = true
         webView.underPageBackgroundColor = .black
-
+        webView.autoresizingMask = [.width, .height]
         bridge.webView = webView
         self.webView = webView
+
+        content = NSView(frame: webView.frame)
+        content.addSubview(webView)
+        recovery = RecoveryView(frame: webView.frame)
+        recovery.autoresizingMask = [.width, .height]
+        content.addSubview(recovery)
 
         window = NSWindow(
             contentRect: webView.frame,
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered, defer: false)
         super.init()
+
+        player = PlayerButton(site: webView)
+        shikimori = ShikimoriOverlay(host: content, site: webView, popups: popups)
+        shikimori.onChange = { [weak self] open in self?.shikimoriButton?.state = open ? .on : .off }
+        updater = Updater(window: window)
+        updater.onAvailable = { [weak self] available in self?.showUpdateButton(available) }
+        settings.onBlockAds = { [weak self] enabled in self?.adblock.setEnabled(enabled) }
+        recovery.onRetry = { [weak self] in self?.retry() }
+        recovery.onMirror = { [weak self] in self?.webView.load(URLRequest(url: RecoveryView.mirror)) }
+        recovery.onHome = { [weak self] in self?.goHome(nil) }
+        Core.shared.onEvent = { [weak self] event in self?.handle(event) }
 
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -48,12 +77,13 @@ final class BrowserWindow: NSObject {
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         window.appearance = NSAppearance(named: .darkAqua)
-        window.contentMinSize = NSSize(width: 640, height: 480)
-        window.contentView = webView
+        window.contentMinSize = NSSize(width: 800, height: 520)
+        window.contentView = content
         window.delegate = self
         let toolbar = NSToolbar(identifier: "main")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
+        toolbar.allowsUserCustomization = false
         window.toolbar = toolbar
         window.toolbarStyle = .unifiedCompact
 
@@ -64,7 +94,10 @@ final class BrowserWindow: NSObject {
             .store(in: &observers)
         webView.publisher(for: \.url)
             .compactMap { $0 }
-            .sink { LastPage.remember($0) }
+            .sink { url in
+                LastPage.remember(url)
+                if isSiteURL(url) { anivox_set_page(Core.shared.handle, url.absoluteString) }
+            }
             .store(in: &observers)
         // Single-page navigation sends no window events that would refresh the buttons.
         webView.publisher(for: \.canGoBack)
@@ -80,10 +113,46 @@ final class BrowserWindow: NSObject {
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(webView)
         webView.load(URLRequest(url: startup))
+        updater.checkLater()
     }
 
     @objc func goHome(_ sender: Any?) {
         webView.load(URLRequest(url: Self.home))
+    }
+
+    @objc func launchMpv(_ sender: Any?) {
+        player.launch()
+    }
+
+    @objc func toggleShikimori(_ sender: Any?) {
+        shikimori.toggle()
+    }
+
+    @objc func showSettings(_ sender: Any?) {
+        if let settingsButton { settings.show(relativeTo: settingsButton) }
+    }
+
+    private func retry() {
+        if let url = webView.url, isWeb(url) {
+            webView.load(URLRequest(url: url))
+        } else {
+            goHome(nil)
+        }
+    }
+
+    /// Events of the core. Element fullscreen is WebKit's own window on macOS, so the
+    /// `fullscreen` event needs nothing from the shell.
+    private func handle(_ event: [String: Any]) {
+        switch event["type"] as? String {
+        case "status":
+            player.show(status: event)
+        case "siteReady":
+            if let generation = (event["generation"] as? NSNumber)?.uint64Value {
+                recovery.finish(generation)
+            }
+        default:
+            break
+        }
     }
 
     private func isWeb(_ url: URL) -> Bool {
@@ -94,36 +163,91 @@ final class BrowserWindow: NSObject {
 // MARK: - Toolbar
 
 extension BrowserWindow: NSToolbarDelegate {
-    private static let buttons: [(id: String, title: String, symbol: String, action: Selector)] = [
+    private static let navigation: [(id: String, title: String, symbol: String, action: Selector)] = [
         ("back", "Назад", "chevron.left", #selector(WKWebView.goBack(_:))),
         ("forward", "Вперёд", "chevron.right", #selector(WKWebView.goForward(_:))),
         ("reload", "Обновить", "arrow.clockwise", #selector(WKWebView.reload(_:))),
         ("home", "Домой", "house", #selector(BrowserWindow.goHome(_:))),
     ]
+    private static let update = NSToolbarItem.Identifier("update")
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        Self.buttons.map { NSToolbarItem.Identifier($0.id) }
+        Self.navigation.map { NSToolbarItem.Identifier($0.id) }
+            + [
+                NSToolbarItem.Identifier("mpv"), NSToolbarItem.Identifier("shikimori"), .flexibleSpace,
+                NSToolbarItem.Identifier("connection"), NSToolbarItem.Identifier("settings"),
+            ]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        toolbarDefaultItemIdentifiers(toolbar)
+        toolbarDefaultItemIdentifiers(toolbar) + [Self.update]
     }
 
     func toolbar(
         _ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
         willBeInsertedIntoToolbar flag: Bool
     ) -> NSToolbarItem? {
-        guard let button = Self.buttons.first(where: { $0.id == identifier.rawValue }) else { return nil }
         let item = NSToolbarItem(itemIdentifier: identifier)
-        item.label = button.title
-        item.toolTip = button.title
-        item.image = NSImage(systemSymbolName: button.symbol, accessibilityDescription: button.title)
-        item.isBordered = true
-        item.isNavigational = true
-        item.action = button.action
-        // WKWebView validates its own back/forward/reload actions.
-        item.target = button.id == "home" ? self : webView
+        if let button = Self.navigation.first(where: { $0.id == identifier.rawValue }) {
+            item.label = button.title
+            item.toolTip = button.title
+            item.image = NSImage(systemSymbolName: button.symbol, accessibilityDescription: button.title)
+            item.isBordered = true
+            item.isNavigational = true
+            item.action = button.action
+            // WKWebView validates its own back/forward/reload actions.
+            item.target = button.id == "home" ? self : webView
+            return item
+        }
+        switch identifier.rawValue {
+        case "mpv":
+            item.label = "MPV"
+            item.view = player.view
+        case "shikimori":
+            let button = ClosureButton(title: "Shikimori") { [weak self] in self?.shikimori.toggle() }
+            button.setButtonType(.pushOnPushOff)
+            button.bezelStyle = .texturedRounded
+            button.toolTip = "Открыть Shikimori поверх сайта"
+            shikimoriButton = button
+            item.label = "Shikimori"
+            item.view = button
+        case "update":
+            let button = ClosureButton(title: "Обновление") { [weak self] in self?.updater.present() }
+            button.bezelStyle = .texturedRounded
+            button.bezelColor = .controlAccentColor
+            button.toolTip = "Доступна новая версия Anivox"
+            item.label = "Обновление"
+            item.view = button
+        case "connection":
+            let button = ClosureButton(symbol: "wifi", tip: "Проверить соединение: интернет или сайт") {}
+            button.setAction { [weak self, weak button] in
+                if let button { self?.connection.show(relativeTo: button) }
+            }
+            item.label = "Соединение"
+            item.view = button
+        case "settings":
+            let button = ClosureButton(symbol: "gearshape", tip: "Настройки Anivox") {}
+            button.setAction { [weak self, weak button] in
+                if let button { self?.settings.show(relativeTo: button) }
+            }
+            settingsButton = button
+            item.label = "Настройки"
+            item.view = button
+        default:
+            return nil
+        }
         return item
+    }
+
+    private func showUpdateButton(_ available: Bool) {
+        guard let toolbar = window.toolbar else { return }
+        let index = toolbar.items.firstIndex { $0.itemIdentifier == Self.update }
+        if available, index == nil {
+            let at = toolbar.items.firstIndex { $0.itemIdentifier.rawValue == "connection" } ?? toolbar.items.count
+            toolbar.insertItem(withItemIdentifier: Self.update, at: at)
+        } else if !available, let index {
+            toolbar.removeItem(at: index)
+        }
     }
 }
 
@@ -131,12 +255,7 @@ extension BrowserWindow: NSToolbarDelegate {
 
 extension BrowserWindow: NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
-        guard let closed = notification.object as? NSWindow else { return }
-        if closed === window {
-            NSApp.terminate(nil)
-        } else {
-            popups[closed] = nil
-        }
+        if notification.object as? NSWindow === window { NSApp.terminate(nil) }
     }
 }
 
@@ -158,30 +277,37 @@ extension BrowserWindow: WKNavigationDelegate {
         return .cancel
     }
 
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        recovery.begin()
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        recovery.finishExternal(webView.url)
+    }
+
     func webView(
         _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
         withError error: Error
     ) {
-        let error = error as NSError
-        // Only network errors; a navigation replaced by another one is not a failure.
-        guard webView === self.webView, error.domain == NSURLErrorDomain,
-            error.code != NSURLErrorCancelled
-        else { return }
-        let failed = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? Self.home
-        let alert = NSAlert()
-        alert.messageText = "Не удалось открыть сайт"
-        alert.informativeText = error.localizedDescription
-        alert.addButton(withTitle: "Повторить")
-        alert.addButton(withTitle: "Закрыть")
-        Task {
-            if await alert.beginSheetModal(for: window) == .alertFirstButtonReturn {
-                webView.load(URLRequest(url: failed))
-            }
-        }
+        failed(error)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        failed(error)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         webView.reload()
+    }
+
+    private func failed(_ error: Error) {
+        let error = error as NSError
+        // A newer navigation or a download cancels the old load: not a failure.
+        let interrupted = error.domain == "WebKitErrorDomain" && error.code == 102
+        guard !(error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled), !interrupted
+        else { return }
+        let failing = (error.userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.absoluteString ?? ""
+        recovery.fail([failing, error.localizedDescription].filter { !$0.isEmpty }.joined(separator: "\n"))
     }
 }
 
@@ -206,45 +332,22 @@ extension BrowserWindow: WKUIDelegate {
                 return nil
             }
         }
-
         // No site scripts and no native bridge in popups.
-        configuration.userContentController = WKUserContentController()
-        let size = NSSize(
-            width: max(windowFeatures.width?.doubleValue ?? 600, 400),
-            height: max(windowFeatures.height?.doubleValue ?? 700, 400))
-        let popup = WKWebView(frame: NSRect(origin: .zero, size: size), configuration: configuration)
-        popup.navigationDelegate = self
-        popup.uiDelegate = self
-        let popupWindow = NSWindow(
-            contentRect: popup.frame, styleMask: [.titled, .closable, .resizable],
-            backing: .buffered, defer: false)
-        popupWindow.isReleasedWhenClosed = false
-        popupWindow.contentView = popup
-        popupWindow.delegate = self
-        // The host in the title shows whose sign-in page this is.
-        popups[popupWindow] = popup.publisher(for: \.url)
-            .sink { [weak popupWindow] url in popupWindow?.title = url?.host ?? "Anivox" }
-        popupWindow.center()
-        popupWindow.makeKeyAndOrderFront(nil)
-        return popup
-    }
-
-    func webViewDidClose(_ webView: WKWebView) {
-        if webView !== self.webView { webView.window?.close() }
+        return popups.open(configuration: configuration, features: windowFeatures)
     }
 
     func webView(
         _ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
         initiatedByFrame frame: WKFrameInfo
     ) async {
-        _ = await ask(message, frame, webView, buttons: ["OK"])
+        _ = await ask(message, frame, buttons: ["OK"])
     }
 
     func webView(
         _ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
         initiatedByFrame frame: WKFrameInfo
     ) async -> Bool {
-        await ask(message, frame, webView, buttons: ["OK", "Отмена"]) == .alertFirstButtonReturn
+        await ask(message, frame, buttons: ["OK", "Отмена"]) == .alertFirstButtonReturn
     }
 
     func webView(
@@ -254,16 +357,16 @@ extension BrowserWindow: WKUIDelegate {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = parameters.allowsMultipleSelection
         panel.canChooseDirectories = parameters.allowsDirectories
-        return await panel.beginSheetModal(for: webView.window ?? window) == .OK ? panel.urls : nil
+        return await panel.beginSheetModal(for: window) == .OK ? panel.urls : nil
     }
 
-    private func ask(
-        _ message: String, _ frame: WKFrameInfo, _ webView: WKWebView, buttons: [String]
-    ) async -> NSApplication.ModalResponse {
+    private func ask(_ message: String, _ frame: WKFrameInfo, buttons: [String]) async
+        -> NSApplication.ModalResponse
+    {
         let alert = NSAlert()
         alert.messageText = frame.securityOrigin.host
         alert.informativeText = message
         buttons.forEach { alert.addButton(withTitle: $0) }
-        return await alert.beginSheetModal(for: webView.window ?? window)
+        return await alert.beginSheetModal(for: window)
     }
 }

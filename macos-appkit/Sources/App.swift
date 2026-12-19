@@ -7,6 +7,8 @@ enum Main {
     @MainActor private static let delegate = AppDelegate()
 
     @MainActor static func main() {
+        // The core first: it extends PATH for mpv before other threads start.
+        _ = Core.shared
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
         app.delegate = delegate
@@ -46,6 +48,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.items = [
             submenu("Anivox", [
                 item("Об Anivox", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+                item("Проверить обновления…", #selector(Updater.checkNow(_:)), target: browser.updater),
+                .separator(),
+                item("Настройки…", #selector(BrowserWindow.showSettings(_:)), ",", target: browser),
                 .separator(),
                 item("Скрыть Anivox", #selector(NSApplication.hide(_:)), "h"),
                 hideOthers,
@@ -68,6 +73,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 item("Вперёд", #selector(WKWebView.goForward(_:)), "]", target: browser.webView),
                 item("Обновить", #selector(WKWebView.reload(_:)), "r", target: browser.webView),
                 item("Домой", #selector(BrowserWindow.goHome(_:)), "H", target: browser),
+                .separator(),
+                item("Открыть в MPV", #selector(BrowserWindow.launchMpv(_:)), "M", target: browser),
+                item("Shikimori", #selector(BrowserWindow.toggleShikimori(_:)), "K", target: browser),
             ]),
             window,
         ]

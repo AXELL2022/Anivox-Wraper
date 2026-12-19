@@ -73,6 +73,9 @@ pub enum Download {
     Changed(Option<UpdateInfo>),
 }
 
+/// Manifest key of the AppKit app archive (`Anivox_<version>_universal.app.tar.gz`).
+pub const MACOS_APPKIT_KEY: &str = "darwin-universal-appkit";
+
 /// Manifest keys for this build, most specific first. The WinUI shell is
 /// installed by an NSIS installer, like the old Tauri build it replaces.
 pub fn platform_keys() -> &'static [&'static str] {
@@ -82,6 +85,10 @@ pub fn platform_keys() -> &'static [&'static str] {
         &["windows-aarch64-nsis", "windows-aarch64"]
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         &["linux-x86_64"]
+    } else if cfg!(target_os = "macos") {
+        // The universal AppKit app (`macos-appkit`). A key of its own: the Tauri macOS
+        // build reads `darwin-aarch64`/`darwin-x86_64` and must not install this bundle.
+        &[MACOS_APPKIT_KEY]
     } else {
         &[]
     }
@@ -414,7 +421,8 @@ mod tests {
             "platforms": {
                 "windows-x86_64": {"url": format!("{url}/old.exe"), "signature": "a"},
                 "windows-x86_64-nsis": {"url": format!("{url}/setup.exe"), "signature": "b"},
-                "linux-x86_64": {"url": format!("{url}/anivox.pkg.tar.zst"), "signature": "c"}
+                "linux-x86_64": {"url": format!("{url}/anivox.pkg.tar.zst"), "signature": "c"},
+                "darwin-universal-appkit": {"url": format!("{url}/Anivox_universal.app.tar.gz"), "signature": "d"}
             }
         });
         serde_json::from_value(manifest).unwrap()
@@ -429,6 +437,7 @@ mod tests {
         assert_eq!(nsis.signature, "b");
         assert_eq!(info.asset(&["linux-x86_64"]).unwrap().signature, "c");
         assert!(info.asset(&["darwin-aarch64"]).is_none());
+        assert_eq!(info.asset(&[MACOS_APPKIT_KEY]).unwrap().signature, "d");
         assert!(available(br#"{"version": "2.0.0"}"#, "1.0.0")
             .unwrap()
             .unwrap()

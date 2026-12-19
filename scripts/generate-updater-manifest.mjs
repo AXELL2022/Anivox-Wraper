@@ -81,6 +81,13 @@ export function generateManifest({
         url: downloadUrl,
       };
       console.log(`Configured linux-x86_64 updater asset: ${targetBaseName}`);
+    } else if (baseName.endsWith('_universal.app.tar.gz.sig')) {
+      // The AppKit app (macos-appkit). Not `darwin-*`: the Tauri macOS build must not install it.
+      platforms['darwin-universal-appkit'] = {
+        signature,
+        url: downloadUrl,
+      };
+      console.log(`Configured darwin-universal-appkit updater asset: ${targetBaseName}`);
     }
   }
 

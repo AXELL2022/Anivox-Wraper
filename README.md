@@ -26,7 +26,7 @@ Windows и Linux больше не развивается: в репозитор
 - Запоминание позиции просмотра в MPV с предложением продолжить с того же места.
 - Проверка обновлений с показом изменений. Обновление скачивается и устанавливается из приложения: на Windows — установщиком, на Linux — через `pkexec pacman -U`. Файл принимается только с подписью ключа выпуска.
 
-Сборки для macOS умеют меньше: сайт, навигация и Discord; в Tauri-версии есть ещё обновления (см. `docs/MACOS-EXPERIMENTAL.md`).
+macOS-версия на AppKit умеет то же, кроме трея (см. [`macos-appkit/README.md`](macos-appkit/README.md)): обновление в ней заменяет само приложение. Tauri-версия для macOS умеет меньше: сайт, навигация, Discord и обновления (см. `docs/MACOS-EXPERIMENTAL.md`).
 
 ## MPV и журналы
 
@@ -94,8 +94,11 @@ cargo fmt --manifest-path linux-gtk/Cargo.toml -- --check
 runner собираются установщик WinUI и пакет GTK (`makepkg` в WSL), оба подписываются ключом выпуска (секреты
 `TAURI_SIGNING_PRIVATE_KEY` и `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`), создаётся `latest.json`, все подписи
 проверяются так же, как их проверит приложение, и публикуется GitHub-релиз. Пользователи старой Tauri-версии для
-Windows получают установщик WinUI своим автообновлением. macOS в выпуск пока не входит. `macos-minimal.yml`
-и `macos-appkit.yml` собирают macOS-версии на GitHub-hosted runner и загружают только артефакты.
+Windows получают установщик WinUI своим автообновлением. Версию AppKit для macOS выпуск сначала собирает на
+GitHub-hosted Mac (universal `.dmg` и архив `.app.tar.gz` для обновления), подписывает архив вместе с остальными
+файлами и вносит в `latest.json` под ключом `darwin-universal-appkit`, которого Tauri-версия не читает. Tauri-версия
+для macOS в выпуск не входит. `macos-minimal.yml` и `macos-appkit.yml` собирают macOS-версии и загружают только
+артефакты.
 
 Описание выпуска берётся из секции `## [X.Y.Z]` в `CHANGELOG.md` (`scripts/generate-updater-manifest.mjs`);
 тот же текст попадает в `latest.json`, который читают проверки обновлений всех сборок.

@@ -1,10 +1,11 @@
 name: Release
 
-# Publishes vX.Y.Z: the WinUI installer (Windows) and the GTK pacman package (Linux),
-# each signed with the release key (TAURI_SIGNING_PRIVATE_KEY, the key of the Tauri
+# Publishes vX.Y.Z: the WinUI installer (Windows), the GTK pacman package (Linux) and the
+# universal AppKit app (macOS: DMG plus the update archive), each signed with the release key (TAURI_SIGNING_PRIVATE_KEY, the key of the Tauri
 # updater), plus latest.json. Old Tauri Windows clients find the WinUI installer under
 # `windows-x86_64` and install it through their own updater (/P /UPDATE /R).
-# Runs on the self-hosted Windows runner because the GTK package is built in its WSL.
+# Runs on the self-hosted Windows runner because the GTK package is built in its WSL; the
+# macOS app is built first on a GitHub-hosted Mac (Xcode is needed) and signed here with the rest.
 
 on:
   push:
@@ -30,8 +31,36 @@ env:
   WSL_DISTRO: cachyos
 
 jobs:
+  macos:
+    name: Build macOS app (AppKit)
+    runs-on: macos-15
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Test the native core
+        run: cargo test --locked --manifest-path macos-appkit/native/Cargo.toml
+
+      - name: Build universal app, DMG and update archive
+        run: ARCHS="arm64 x86_64" bash macos-appkit/build.sh
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-release
+          path: |
+            macos-appkit/build/*.dmg
+            macos-appkit/build/*_universal.app.tar.gz
+          if-no-files-found: error
+
   release:
     name: Build, sign and publish
+    needs: macos
     runs-on: [self-hosted, Windows, X64]
     defaults:
       run:
@@ -83,6 +112,12 @@ jobs:
           wsl -d $env:WSL_DISTRO -- bash -lc $script
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
+      - name: Download macOS app
+        uses: actions/download-artifact@v8
+        with:
+          name: macos-release
+          path: release-artifacts/macos
+
       - name: Collect release files
         run: |
           New-Item -ItemType Directory -Force release-artifacts/windows | Out-Null
@@ -95,8 +130,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           if (-not $env:TAURI_SIGNING_PRIVATE_KEY) { throw 'TAURI_SIGNING_PRIVATE_KEY is not set' }
-          $files = Get-ChildItem release-artifacts -Recurse -File | Where-Object { $_.Name -like '*_x64-setup.exe' -or $_.Name -like '*.pkg.tar.zst' }
-          if (@($files).Count -ne 2) { throw "Expected the installer and the package, found: $($files.Name -join ', ')" }
+          $files = Get-ChildItem release-artifacts -Recurse -File | Where-Object { $_.Name -like '*_x64-setup.exe' -or $_.Name -like '*.pkg.tar.zst' -or $_.Name -like '*_universal.app.tar.gz' }
+          if (@($files).Count -ne 3) { throw "Expected the installer, the package and the macOS archive, found: $($files.Name -join ', ')" }
           foreach ($file in $files) {
             npx --yes @tauri-apps/cli@2.12.5 signer sign $file.FullName
             if ($LASTEXITCODE) { throw "Signing failed for $($file.Name)" }

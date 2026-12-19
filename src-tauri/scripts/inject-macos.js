@@ -237,8 +237,7 @@
             :fullscreen #anivox-macos-controls { display: none; }
         `;
         (document.head || document.documentElement).appendChild(style);
-        // The AppKit shell has a native toolbar instead (macos-appkit/scripts/ipc-shim.js).
-        if (!window.__ANIVOX_NATIVE_TOOLBAR__ && !document.getElementById('anivox-macos-controls')) {
+        if (!document.getElementById('anivox-macos-controls')) {
             const controls = document.createElement('nav');
             controls.id = 'anivox-macos-controls';
             controls.setAttribute('aria-label', 'Управление Anivox');

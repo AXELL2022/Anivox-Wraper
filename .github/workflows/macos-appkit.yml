@@ -6,12 +6,14 @@ on:
     paths:
       - 'macos-appkit/**'
       - 'src-tauri/anivox-core/**'
-      - 'src-tauri/scripts/inject-macos.js'
+      - 'src-tauri/scripts/**'
       - 'src-tauri/icons/icon.icns'
       - '.github/workflows/macos-appkit.yml'
   pull_request:
     paths:
       - 'macos-appkit/**'
+      - 'src-tauri/anivox-core/**'
+      - 'src-tauri/scripts/**'
       - '.github/workflows/macos-appkit.yml'
   workflow_dispatch:
 
@@ -49,5 +51,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: anivox-macos-appkit
-          path: macos-appkit/build/*.dmg
+          path: |
+            macos-appkit/build/*.dmg
+            macos-appkit/build/*.app.tar.gz
           if-no-files-found: error

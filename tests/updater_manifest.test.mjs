@@ -24,6 +24,12 @@ test('generateManifest correctly creates latest.json with signatures and asset u
   fs.writeFileSync(path.join(linuxSubDir, 'anivox-0.2.4-1-x86_64.pkg.tar.zst'), 'mock package');
   fs.writeFileSync(path.join(linuxSubDir, 'anivox-0.2.4-1-x86_64.pkg.tar.zst.sig'), 'mock-linux-sig\n');
 
+  const macSubDir = path.join(inputDir, 'macos');
+  fs.mkdirSync(macSubDir, { recursive: true });
+  fs.writeFileSync(path.join(macSubDir, 'Anivox_0.2.4.dmg'), 'mock disk image');
+  fs.writeFileSync(path.join(macSubDir, 'Anivox_0.2.4_universal.app.tar.gz'), 'mock archive');
+  fs.writeFileSync(path.join(macSubDir, 'Anivox_0.2.4_universal.app.tar.gz.sig'), 'mock-macos-sig\n');
+
   const manifest = generateManifest({
     inputDir,
     outputDir,
@@ -45,6 +51,15 @@ test('generateManifest correctly creates latest.json with signatures and asset u
     manifest.platforms['linux-x86_64'].url,
     'https://github.com/AXELL2022/Anivox-Wraper/releases/download/v0.2.4/anivox-0.2.4-1-x86_64.pkg.tar.zst'
   );
+
+  // The AppKit archive has a key of its own, so the Tauri macOS updater never installs it.
+  assert.equal(manifest.platforms['darwin-universal-appkit'].signature, 'mock-macos-sig');
+  assert.equal(
+    manifest.platforms['darwin-universal-appkit'].url,
+    'https://github.com/AXELL2022/Anivox-Wraper/releases/download/v0.2.4/Anivox_0.2.4_universal.app.tar.gz'
+  );
+  assert.equal(manifest.platforms['darwin-aarch64'], undefined);
+  assert.ok(fs.existsSync(path.join(outputDir, 'Anivox_0.2.4.dmg')));
 
   const saved = JSON.parse(fs.readFileSync(path.join(outputDir, 'latest.json'), 'utf8'));
   assert.deepEqual(saved, manifest);
